@@ -1,0 +1,7 @@
+target
+frontend/dist
+data
+.git
+.env
+*.log
+docs

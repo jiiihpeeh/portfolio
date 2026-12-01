@@ -1,0 +1,41 @@
+[package]
+name = "portfolio-frontend"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["ssr"]
+ssr = ["leptos/ssr"]
+hydrate = ["leptos/hydrate"]
+
+[dependencies]
+console_error_panic_hook = "0.1"
+gloo-net = "0.8"
+js-sys = "0.3"
+leptos = { version = "0.8" }
+portfolio-shared = { path = "../shared" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = [
+    "Document",
+    "DomTokenList",
+    "Element",
+    "Event",
+    "EventTarget",
+    "History",
+    "HtmlElement",
+    "HtmlDocument",
+    "HtmlInputElement",
+    "HtmlSelectElement",
+    "HtmlTextAreaElement",
+    "Location",
+    "Navigator",
+    "Node",
+    "Storage",
+    "UrlSearchParams",
+    "Window",
+] }

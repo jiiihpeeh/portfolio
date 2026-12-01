@@ -1,0 +1,12 @@
+/target
+/frontend/dist
+/data
+.env
+.DS_Store
+*.log
+
+# runtime data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite

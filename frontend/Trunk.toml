@@ -1,0 +1,13 @@
+[build]
+target = "index.html"
+dist = "dist"
+filehash = false
+no_default_features = true
+features = ["hydrate"]
+
+[serve]
+port = 8080
+open = false
+
+[[proxy]]
+backend = "http://127.0.0.1:3000/api"
