@@ -243,13 +243,16 @@ persistence, GitLab filtering, mobile navigation and a create/edit/delete CMS fl
 
 ## Screenshots
 
-| Finnish | English |
+| English home | CMS editor |
 | --- | --- |
-| ![Finnish home](docs/screenshot-home-fi.png) | ![English home](docs/screenshot-home-en.png) |
+| ![English home](docs/screenshot-hero-en.png) | ![CMS editor](docs/screenshot-admin-editor.png) |
 
-| CMS projects | Mobile |
+| Mobile | GitLab archive |
 | --- | --- |
-| ![CMS](docs/screenshot-admin-projects.png) | ![Mobile](docs/screenshot-mobile-fi.png) |
+| ![Mobile](docs/screenshot-mobile-hero.png) | ![GitLab archive](docs/screenshot-archive-gitlab.png) |
+
+Full-page captures: [Finnish](docs/screenshot-home-fi.png) ·
+[English](docs/screenshot-home-en.png) · [Mobile](docs/screenshot-mobile-fi.png).
 
 ## Notes and limitations
 
