@@ -2482,16 +2482,19 @@ p {
     display: block;
     max-height: 0;
     overflow: hidden;
+    visibility: hidden;
     border-top: 1px solid transparent;
     background: var(--bg);
-    transition: max-height 220ms ease, border-color 220ms ease;
+    transition: max-height 220ms ease, border-color 220ms ease, visibility 0s linear 220ms;
   }
 
   .mobile-nav.is-open {
     max-height: 360px;
+    visibility: visible;
     border-top-color: var(--line);
     border-bottom: 1px solid var(--line);
     box-shadow: 0 24px 48px rgba(0, 0, 0, 0.55);
+    transition: max-height 220ms ease, border-color 220ms ease, visibility 0s;
   }
 
   .mobile-nav a {
