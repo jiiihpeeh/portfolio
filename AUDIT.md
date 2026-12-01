@@ -50,6 +50,13 @@ SQLite CMS, Docker image).
 - No built-in per-IP login rate limiting or account lockout; put the app behind a reverse
   proxy with request limits/fail2ban, or add a distributed limiter for multi-instance use.
 - Single admin account, no MFA. Adding WebAuthn/TOTP would be the next hardening step.
+- `COOKIE_SECURE` defaults to `0` for localhost development and the server logs a warning
+  at startup. Production deployments must set `COOKIE_SECURE=1` behind HTTPS.
+- CSRF protection relies on `SameSite=Strict` plus a JSON-only same-origin API rather than
+  a synchronizer token. Add a CSRF token for defense-in-depth if the admin origin ever
+  expands or the cookie policy changes.
+- Sessions use a fixed seven-day lifetime with no idle timeout; consider a shorter idle
+  window or re-authentication for sensitive CMS actions.
 - Style-src still allows inline styles; moving dynamic colors to classes would allow a
   stricter style CSP.
 - No admin audit log. A `last_login`/action log would help incident response.
