@@ -38,13 +38,43 @@ impl Db {
     ) -> Result<(Self, Option<String>)> {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
+                let created_parent = !parent.exists();
                 std::fs::create_dir_all(parent)
                     .with_context(|| format!("creating database directory {}", parent.display()))?;
+
+                #[cfg(unix)]
+                if created_parent {
+                    use std::os::unix::fs::PermissionsExt;
+                    if let Err(error) =
+                        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+                    {
+                        tracing::warn!(
+                            path = %parent.display(),
+                            %error,
+                            "could not restrict database directory permissions"
+                        );
+                    }
+                }
             }
         }
 
         let mut conn = Connection::open(path)
             .with_context(|| format!("opening database {}", path.display()))?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Err(error) =
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            {
+                tracing::warn!(
+                    path = %path.display(),
+                    %error,
+                    "could not restrict database file permissions"
+                );
+            }
+        }
+
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
@@ -53,6 +83,7 @@ impl Db {
         seed_content(&mut conn)?;
         let generated = ensure_admin(&conn, admin_username, admin_password)?;
         cleanup_sessions(&conn)?;
+        restrict_database_permissions(path);
 
         Ok((
             Self {
@@ -395,10 +426,24 @@ fn ensure_admin(
     } else {
         username.trim()
     };
+    if username.chars().count() > 80 {
+        bail!("ADMIN_USERNAME must be at most 80 characters");
+    }
+
     let generated = password.is_none();
-    let password = password
-        .map(str::to_string)
-        .unwrap_or_else(generate_password);
+    let password = match password {
+        Some(value) => {
+            let length = value.chars().count();
+            if length < 12 {
+                bail!("ADMIN_PASSWORD must be at least 12 characters");
+            }
+            if length > 1024 {
+                bail!("ADMIN_PASSWORD must be at most 1024 characters");
+            }
+            value.to_string()
+        }
+        None => generate_password(),
+    };
     let hash = hash_password(&password)?;
 
     conn.execute(
@@ -413,6 +458,34 @@ fn cleanup_sessions(conn: &Connection) -> Result<()> {
     conn.execute("DELETE FROM sessions WHERE expires_at <= ?1", [now()])?;
     Ok(())
 }
+
+#[cfg(unix)]
+fn restrict_database_permissions(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    for suffix in ["", "-wal", "-shm"] {
+        let candidate = if suffix.is_empty() {
+            path.to_path_buf()
+        } else {
+            std::path::PathBuf::from(format!("{}{}", path.display(), suffix))
+        };
+
+        if candidate.exists() {
+            if let Err(error) =
+                std::fs::set_permissions(&candidate, std::fs::Permissions::from_mode(0o600))
+            {
+                tracing::warn!(
+                    path = %candidate.display(),
+                    %error,
+                    "could not restrict database file permissions"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn restrict_database_permissions(_path: &Path) {}
 
 fn hash_password(password: &str) -> Result<String> {
     let salt = SaltString::generate(&mut OsRng);
@@ -697,5 +770,43 @@ mod tests {
         let saved = db.update_site(&site).expect("save");
         assert_eq!(saved.display_name, "Someone");
         assert_eq!(db.get_site().expect("site").display_name, "Someone");
+    }
+
+    #[test]
+    fn short_first_run_password_is_rejected() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let result = Db::open(&dir.path().join("short.db"), "admin", Some("short"));
+        assert!(result.is_err());
+        assert!(result
+            .err()
+            .expect("error")
+            .to_string()
+            .contains("at least 12"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn database_permissions_are_restricted() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let database_dir = dir.path().join("nested");
+        let database_path = database_dir.join("test.db");
+        let (_db, _) =
+            Db::open(&database_path, "admin", Some("a-long-enough-password")).expect("open db");
+
+        let directory_mode = std::fs::metadata(&database_dir)
+            .expect("dir")
+            .permissions()
+            .mode()
+            & 0o777;
+        let file_mode = std::fs::metadata(&database_path)
+            .expect("file")
+            .permissions()
+            .mode()
+            & 0o777;
+
+        assert_eq!(directory_mode, 0o700);
+        assert_eq!(file_mode, 0o600);
     }
 }

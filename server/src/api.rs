@@ -11,6 +11,7 @@ use portfolio_shared::{
     ProjectInput, SessionInfo, SiteContent,
 };
 use serde_json::json;
+use tokio::sync::Semaphore;
 use tower_http::compression::CompressionLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
@@ -28,6 +29,7 @@ pub struct AppState {
     pub db: Arc<Db>,
     pub config: Arc<Config>,
     pub assets: Arc<Assets>,
+    pub login_slots: Arc<Semaphore>,
 }
 
 impl AppState {
@@ -41,8 +43,11 @@ impl AppState {
 
 pub fn build_app(state: AppState) -> Router {
     let api = Router::new().nest("/api", api_router(state.clone()));
+    let secure = state.config.cookie_secure;
+    let csp = HeaderValue::from_str(&state.assets.content_security_policy())
+        .expect("CSP header is valid ASCII");
 
-    Router::new()
+    let router = Router::new()
         .route("/", get(crate::pages::home))
         .route("/admin", get(crate::pages::admin))
         .route("/admin/", get(crate::pages::admin))
@@ -52,10 +57,7 @@ pub fn build_app(state: AppState) -> Router {
         .merge(api)
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
-        .layer(security_header(
-            "x-content-type-options",
-            "nosniff",
-        ))
+        .layer(security_header("x-content-type-options", "nosniff"))
         .layer(security_header("x-frame-options", "DENY"))
         .layer(security_header(
             "referrer-policy",
@@ -65,10 +67,25 @@ pub fn build_app(state: AppState) -> Router {
             "permissions-policy",
             "camera=(), microphone=(), geolocation=()",
         ))
+        .layer(security_header("cross-origin-opener-policy", "same-origin"))
         .layer(security_header(
-            "content-security-policy",
-            "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+            "cross-origin-resource-policy",
+            "same-origin",
         ))
+        .layer(security_header("x-permitted-cross-domain-policies", "none"))
+        .layer(SetResponseHeaderLayer::overriding(
+            HeaderName::from_static("content-security-policy"),
+            csp,
+        ));
+
+    if secure {
+        router.layer(security_header(
+            "strict-transport-security",
+            "max-age=31536000",
+        ))
+    } else {
+        router
+    }
 }
 
 fn security_header(name: &'static str, value: &'static str) -> SetResponseHeaderLayer<HeaderValue> {
@@ -115,12 +132,23 @@ async fn login(
 ) -> Result<Response, AppError> {
     let username = request.username.trim().to_string();
     let password = request.password;
-    let valid_shape = !username.is_empty() && !password.is_empty() && password.len() <= 1024;
+    let valid_shape = !username.is_empty()
+        && username.chars().count() <= 200
+        && !password.is_empty()
+        && password.len() <= 1024;
 
     if !valid_shape {
         tokio::time::sleep(Duration::from_millis(350)).await;
         return Err(AppError::Unauthorized);
     }
+
+    // Bound Argon2 work across concurrent attempts. A reverse proxy should add
+    // per-IP rate limiting for internet-facing deployments.
+    let _permit = state
+        .login_slots
+        .acquire()
+        .await
+        .map_err(AppError::internal)?;
 
     let db = state.db.clone();
     let lookup = tokio::task::spawn_blocking(move || db.verify_login(&username, &password))
@@ -176,14 +204,20 @@ async fn change_password(
 ) -> Result<Response, AppError> {
     let user = state.authenticate(&headers)?;
 
-    if request.new_password.chars().count() < 10 || request.new_password.chars().count() > 200 {
+    if request.new_password.chars().count() < 12 || request.new_password.chars().count() > 200 {
         return Err(AppError::BadRequest(
-            "New password must be 10–200 characters.".into(),
+            "New password must be 12–200 characters.".into(),
         ));
     }
     if request.current_password.len() > 1024 {
         return Err(AppError::BadRequest("Current password is invalid.".into()));
     }
+
+    let _permit = state
+        .login_slots
+        .acquire()
+        .await
+        .map_err(AppError::internal)?;
 
     let db = state.db.clone();
     let current = request.current_password;
@@ -320,6 +354,7 @@ mod tests {
                 admin_password: None,
             }),
             assets: Arc::new(Assets::empty()),
+            login_slots: Arc::new(Semaphore::new(2)),
         }
     }
 

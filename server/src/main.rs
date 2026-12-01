@@ -38,12 +38,23 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
+    if !config.cookie_secure {
+        tracing::warn!(
+            "COOKIE_SECURE=0 — session cookies are not marked Secure; use this only on localhost or with COOKIE_SECURE=1 behind HTTPS"
+        );
+    }
+
     let assets = portfolio_server::Assets::discover(&config.static_dir);
+    let login_slots = std::thread::available_parallelism()
+        .map(|threads| threads.get())
+        .unwrap_or(2)
+        .clamp(2, 4);
 
     let state = AppState {
         db: Arc::new(db),
         config: Arc::new(config.clone()),
         assets: Arc::new(assets),
+        login_slots: Arc::new(tokio::sync::Semaphore::new(login_slots)),
     };
 
     let app = build_app(state);

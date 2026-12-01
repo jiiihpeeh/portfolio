@@ -9,6 +9,7 @@ portfolio-shared = { path = "../shared" }
 anyhow = "1"
 argon2 = { version = "0.5", features = ["std"] }
 axum = "0.8"
+base64 = "0.22"
 dotenvy = "0.15"
 hex = "0.4"
 rand = "0.8"

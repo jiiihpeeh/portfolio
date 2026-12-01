@@ -42,10 +42,14 @@ fn collect_languages(projects: &[Project]) -> Vec<String> {
 
 #[component]
 pub fn HomePage() -> impl IntoView {
+    let lang = use_lang();
+    let text = move || ui(lang.0.get());
+
     view! {
         <div class="site-shell">
+            <a class="skip-link" href="#main-content">{move || text().skip_to_content}</a>
             <SiteHeader/>
-            <main>
+            <main id="main-content">
                 <Hero/>
                 <LanguageMarquee/>
                 <SelectedWork/>
@@ -69,7 +73,7 @@ fn SiteHeader() -> impl IntoView {
         <header class="site-header">
             <div class="container header-inner">
                 <Brand/>
-                <nav class="desktop-nav" aria-label="Primary">
+                <nav class="desktop-nav" aria-label=move || text().nav_primary>
                     <a href="#work">{move || text().nav_work}</a>
                     <a href="#about">{move || text().nav_about}</a>
                     <a href="#stack">{move || text().nav_stack}</a>
@@ -90,15 +94,16 @@ fn SiteHeader() -> impl IntoView {
                     </button>
                 </div>
             </div>
-            <div
+            <nav
                 id="mobile-nav"
                 class=move || if menu_open.get() { "mobile-nav is-open" } else { "mobile-nav" }
+                aria-label=move || text().nav_primary
             >
                 <a href="#work" on:click=move |_| menu_open.set(false)>{move || text().nav_work}</a>
                 <a href="#about" on:click=move |_| menu_open.set(false)>{move || text().nav_about}</a>
                 <a href="#stack" on:click=move |_| menu_open.set(false)>{move || text().nav_stack}</a>
                 <a href="#contact" on:click=move |_| menu_open.set(false)>{move || text().nav_contact}</a>
-            </div>
+            </nav>
         </header>
     }
 }
@@ -381,10 +386,9 @@ fn FeaturedCard(project: Project, index: usize) -> impl IntoView {
         .map(|topic| view! { <span class="topic">"#" {topic}</span> })
         .collect_view();
     let class = format!("featured-card span-{}", index % 4);
-    let aria_name = name.clone();
 
     view! {
-        <a class=class href=url target="_blank" rel="noreferrer" aria-label=aria_name>
+        <a class=class href=url target="_blank" rel="noreferrer">
             <div class="featured-top">
                 <span class="featured-index">{format!("{:02}", index + 1)}</span>
                 <span class="featured-meta">
@@ -596,10 +600,9 @@ fn ArchiveRow(project: Project, index: usize) -> impl IntoView {
     } else {
         "source-tag"
     };
-    let aria_name = name.clone();
 
     view! {
-        <a class="archive-row" href=url target="_blank" rel="noreferrer" aria-label=aria_name>
+        <a class="archive-row" href=url target="_blank" rel="noreferrer">
             <span class="archive-index">{format!("{:02}", index + 1)}</span>
             <span class="archive-main">
                 <span class="archive-title">
@@ -849,7 +852,7 @@ fn SiteFooter() -> impl IntoView {
         <footer class="site-footer">
             <div class="container footer-top">
                 <Brand/>
-                <nav class="footer-nav" aria-label="Footer">
+                <nav class="footer-nav" aria-label=move || text().nav_footer>
                     <a href="#work">{move || text().nav_work}</a>
                     <a href="#about">{move || text().nav_about}</a>
                     <a href="#stack">{move || text().nav_stack}</a>

@@ -8,7 +8,7 @@ pub fn Brand() -> impl IntoView {
     let site = use_site();
 
     view! {
-        <a class="brand" href="/" aria-label=move || site.0.get().display_name.clone()>
+        <a class="brand" href="/">
             <span class="brand-mark" aria-hidden="true">"j"</span>
             <span class="brand-name">{move || site.0.get().display_name.clone()}</span>
         </a>

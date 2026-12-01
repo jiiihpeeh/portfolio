@@ -247,6 +247,7 @@ fn LoginGate() -> impl IntoView {
 
     view! {
         <div class="admin-login-shell">
+            <a class="skip-link" href="#admin-main">{move || crate::i18n::ui(ctx.lang.0.get()).skip_to_content}</a>
             <header class="admin-topbar">
                 <div class="container admin-topbar-inner">
                     <Brand/>
@@ -260,7 +261,7 @@ fn LoginGate() -> impl IntoView {
                 </div>
             </header>
 
-            <main class="admin-login-main">
+            <main class="admin-login-main" id="admin-main">
                 <form class="admin-login-card" on:submit=submit>
                     <span class="eyebrow">"// CMS"</span>
                     <h1>{move || text().login_title}</h1>
@@ -270,6 +271,7 @@ fn LoginGate() -> impl IntoView {
                         <span class="field-label">{move || text().username}</span>
                         <input
                             type="text"
+                            name="username"
                             autocomplete="username"
                             prop:value=move || username.get()
                             on:input=move |event| username.set(event_target_value(&event))
@@ -281,6 +283,7 @@ fn LoginGate() -> impl IntoView {
                         <span class="field-label">{move || text().password}</span>
                         <input
                             type="password"
+                            name="password"
                             autocomplete="current-password"
                             prop:value=move || password.get()
                             on:input=move |event| password.set(event_target_value(&event))
@@ -289,7 +292,7 @@ fn LoginGate() -> impl IntoView {
                     </label>
 
                     {move || error.get().map(|message| view! {
-                        <p class="form-error">{message}</p>
+                        <p class="form-error" role="alert">{message}</p>
                     })}
 
                     <button class="btn btn-primary admin-submit" type="submit" disabled=move || pending.get()>
@@ -321,6 +324,7 @@ fn Dashboard() -> impl IntoView {
 
     view! {
         <div class="admin-shell">
+            <a class="skip-link" href="#admin-main">{move || crate::i18n::ui(ctx.lang.0.get()).skip_to_content}</a>
             <header class="admin-header">
                 <div class="container admin-header-inner">
                     <div class="admin-brand-group">
@@ -374,7 +378,8 @@ fn Dashboard() -> impl IntoView {
                 </div>
             </div>
 
-            <main class="container admin-main">
+            <main class="container admin-main" id="admin-main">
+                <h1 class="sr-only">{move || text().dashboard_title}</h1>
                 <NoticeBanner/>
                 {move || match ctx.tab.get() {
                     Tab::Projects => view! { <ProjectsPanel/> }.into_any(),
@@ -407,10 +412,10 @@ fn NoticeBanner() -> impl IntoView {
                     <button
                         type="button"
                         class="notice-close"
-                        aria-label="Dismiss"
+                        aria-label=move || crate::i18n::admin_text(ctx.lang.0.get()).dismiss
                         on:click=move |_| ctx.notice.set(None)
                     >
-                        "×"
+                        <span aria-hidden="true">"×"</span>
                     </button>
                 </div>
             }
@@ -529,7 +534,7 @@ fn ProjectRow(project: Project, index: usize) -> impl IntoView {
                     disabled=index == 0
                     on:click=move |_| move_project(ctx, index, -1)
                 >
-                    "↑"
+                    <span aria-hidden="true">"↑"</span>
                 </button>
                 <button
                     type="button"
@@ -537,7 +542,7 @@ fn ProjectRow(project: Project, index: usize) -> impl IntoView {
                     aria-label=move || text().move_down
                     on:click=move |_| move_project(ctx, index, 1)
                 >
-                    "↓"
+                    <span aria-hidden="true">"↓"</span>
                 </button>
             </div>
 
@@ -569,7 +574,7 @@ fn ProjectRow(project: Project, index: usize) -> impl IntoView {
                     aria-pressed=if featured { "true" } else { "false" }
                     on:click=toggle_feature
                 >
-                    {if featured { "★" } else { "☆" }}
+                    <span aria-hidden="true">{if featured { "★" } else { "☆" }}</span>
                 </button>
             </div>
 
@@ -743,7 +748,7 @@ fn ProjectEditor() -> impl IntoView {
                         </h2>
                     </div>
                     <button type="button" class="icon-button" aria-label=move || text().close on:click=close>
-                        "×"
+                        <span aria-hidden="true">"×"</span>
                     </button>
                 </header>
 
@@ -898,7 +903,7 @@ fn ProjectEditor() -> impl IntoView {
                     </div>
 
                     {move || local_error.get().map(|message| view! {
-                        <p class="form-error">{message}</p>
+                        <p class="form-error" role="alert">{message}</p>
                     })}
                 </div>
 
@@ -1143,9 +1148,9 @@ fn AccountPanel() -> impl IntoView {
             ));
             return;
         }
-        if new_password.get_untracked().chars().count() < 10 {
+        if new_password.get_untracked().chars().count() < 12 {
             local_error.set(Some(
-                admin_text(ctx.lang.0.get_untracked()).error_fields.into(),
+                admin_text(ctx.lang.0.get_untracked()).password_rule.into(),
             ));
             return;
         }
@@ -1186,6 +1191,7 @@ fn AccountPanel() -> impl IntoView {
                     <span class="field-label">{move || text().current_password}</span>
                     <input
                         type="password"
+                        name="current_password"
                         autocomplete="current-password"
                         prop:value=move || current.get()
                         on:input=move |event| current.set(event_target_value(&event))
@@ -1196,16 +1202,19 @@ fn AccountPanel() -> impl IntoView {
                     <span class="field-label">{move || text().new_password}</span>
                     <input
                         type="password"
+                        name="new_password"
                         autocomplete="new-password"
                         prop:value=move || new_password.get()
                         on:input=move |event| new_password.set(event_target_value(&event))
                         required
                     />
+                    <span class="field-hint">{move || text().password_rule}</span>
                 </label>
                 <label class="field">
                     <span class="field-label">{move || text().confirm_password}</span>
                     <input
                         type="password"
+                        name="confirm_password"
                         autocomplete="new-password"
                         prop:value=move || confirm.get()
                         on:input=move |event| confirm.set(event_target_value(&event))
@@ -1213,7 +1222,7 @@ fn AccountPanel() -> impl IntoView {
                     />
                 </label>
                 {move || local_error.get().map(|message| view! {
-                    <p class="form-error">{message}</p>
+                    <p class="form-error" role="alert">{message}</p>
                 })}
                 <button class="btn btn-primary" type="submit" disabled=move || ctx.busy.get()>
                     {move || if ctx.busy.get() { text().saving } else { text().update_password }}

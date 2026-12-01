@@ -3,9 +3,12 @@ use std::path::Path;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Response};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use portfolio_frontend::bootstrap::Bootstrap;
 use portfolio_frontend::i18n::Lang;
 use portfolio_frontend::ssr::{render_page, RenderOptions};
+use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 use tower_http::services::ServeDir;
 
@@ -13,10 +16,11 @@ use crate::api::AppState;
 use crate::cookies::cookie_value;
 use crate::error::AppError;
 
-const HYDRATION_SCRIPT: &str = concat!(
+const HYDRATION_MODULE: &str = r#"import init from "/portfolio-frontend.js"; const wasm = await init({ module_or_path: "/portfolio-frontend_bg.wasm" }); window.dispatchEvent(new CustomEvent("TrunkApplicationStarted", { detail: { wasm } }));"#;
+
+const HYDRATION_HEAD: &str = concat!(
     r#"<link rel="modulepreload" href="/portfolio-frontend.js" crossorigin="anonymous">"#,
-    r#"<link rel="preload" href="/portfolio-frontend_bg.wasm" as="fetch" type="application/wasm" crossorigin="anonymous">"#,
-    r#"<script type="module">import init from "/portfolio-frontend.js"; const wasm = await init({ module_or_path: "/portfolio-frontend_bg.wasm" }); window.dispatchEvent(new CustomEvent("TrunkApplicationStarted", { detail: { wasm } }));</script>"#
+    r#"<link rel="preload" href="/portfolio-frontend_bg.wasm" as="fetch" type="application/wasm" crossorigin="anonymous">"#
 );
 
 #[derive(Clone, Debug)]
@@ -49,7 +53,7 @@ impl Assets {
         let wasm_ready = static_dir.join("portfolio-frontend_bg.wasm").is_file();
 
         let hydration_script = if js_ready && wasm_ready {
-            HYDRATION_SCRIPT.to_string()
+            format!("{HYDRATION_HEAD}<script type=\"module\">{HYDRATION_MODULE}</script>")
         } else {
             tracing::warn!(
                 dir = %static_dir.display(),
@@ -62,6 +66,21 @@ impl Assets {
             css_href,
             hydration_script,
         }
+    }
+
+    /// Script is allow-listed by its exact SHA-256 hash instead of `unsafe-inline`.
+    pub fn content_security_policy(&self) -> String {
+        let mut script_src = String::from("script-src 'self' 'wasm-unsafe-eval'");
+
+        if !self.hydration_script.is_empty() {
+            let digest = Sha256::digest(HYDRATION_MODULE.as_bytes());
+            let hash = STANDARD.encode(digest);
+            script_src.push_str(&format!(" 'sha256-{hash}'"));
+        }
+
+        format!(
+            "default-src 'self'; {script_src}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'"
+        )
     }
 }
 
@@ -184,8 +203,15 @@ async fn render_page_for(
 pub async fn static_or_not_found(State(state): State<AppState>, request: Request) -> Response {
     let headers = request.headers().clone();
     let uri = request.uri().clone();
+    let path = uri.path().to_ascii_lowercase();
 
-    if uri.path() == "/index.html" {
+    let has_dot_segment = uri
+        .path()
+        .split('/')
+        .any(|segment| segment.starts_with('.') || segment.contains("%2e"));
+    let has_encoded_separator = path.contains("%2f") || path.contains("%5c");
+
+    if uri.path() == "/index.html" || has_dot_segment || has_encoded_separator {
         return not_found(state, headers, uri).await;
     }
 
@@ -300,5 +326,18 @@ mod tests {
 
         let headers = HeaderMap::new();
         assert_eq!(detect_lang(&headers, &Uri::from_static("/")), Lang::Fi);
+    }
+
+    #[test]
+    fn csp_hashes_inline_hydration_module() {
+        let assets = Assets {
+            css_href: "/main.css".into(),
+            hydration_script: "<script type=\"module\">hydration</script>".into(),
+        };
+        let csp = assets.content_security_policy();
+
+        assert!(csp.contains("'sha256-"));
+        assert!(csp.contains("script-src 'self' 'wasm-unsafe-eval' 'sha256-"));
+        assert!(!csp.contains("script-src 'self' 'unsafe-inline'"));
     }
 }

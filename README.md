@@ -53,9 +53,10 @@ Open <http://localhost:3000>. The admin is at <http://localhost:3000/admin>.
 The server loads `.env` automatically if present; exported environment variables take
 precedence in your shell.
 
-If `ADMIN_PASSWORD` is omitted on the **first run**, a random password is generated
-and printed to the server log. The account is only created once; use the Account tab
-in `/admin` to change the password later.
+If `ADMIN_PASSWORD` is omitted on the **first run**, a random 24-character password is
+generated and printed to the server log. A supplied password must be 12–1024 characters.
+The account is only created once; use the Account tab in `/admin` to change the password
+later.
 
 ### Development
 
@@ -64,7 +65,7 @@ in `/admin` to change the password later.
 make dev-web
 
 # terminal 2 — serves SSR pages and the API
-ADMIN_PASSWORD=change-me make dev-server
+ADMIN_PASSWORD=dev-password-123 make dev-server
 ```
 
 `trunk watch` writes to `frontend/dist`; the Axum server serves that directory. Restart
@@ -88,7 +89,7 @@ STATIC_DIR=frontend/dist ADMIN_PASSWORD='a-long-password' ./target/release/portf
 | `DATABASE_PATH` | `data/portfolio.db` | SQLite file; the parent directory is created |
 | `STATIC_DIR` | `frontend/dist` | Trunk output served by Axum |
 | `ADMIN_USERNAME` | `admin` | Used only when creating the first account |
-| `ADMIN_PASSWORD` | generated | Used only when creating the first account |
+| `ADMIN_PASSWORD` | generated | Used only when creating the first account; 12–1024 characters |
 | `COOKIE_SECURE` | `0` | Set to `1` when the site is served over HTTPS |
 | `RUST_LOG` | `info,tower_http=info` | Tracing filter |
 
@@ -197,19 +198,26 @@ Makefile, Dockerfile
   random tokens stored as SHA-256 hashes; the raw token only exists in the cookie.
 - Session cookie: `HttpOnly; SameSite=Strict; Path=/; Max-Age=604800`, plus `Secure`
   when `COOKIE_SECURE=1`.
-- Login failures are delayed to slow brute-force attempts. There is a single editor
-  account by design.
+- Login failures are delayed and login/password-change Argon2 work is bounded to a small
+  concurrency window. There is a single editor account by design.
 - Admin mutations require the session cookie. The API is same-origin and sends no
   CORS headers; JSON-only requests plus `SameSite=Strict` mitigate CSRF.
 - CMS content is rendered as text by Leptos, and bootstrap JSON escapes `<`, `>`, `&`,
-  U+2028 and U+2029 so it cannot terminate the script tag.
-- CSP, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and
-  `Permissions-Policy` are set by the server. The CSP allows inline script/style because
-  Trunk injects the hydration loader; tighten it with nonces/hashes if you host it
-  behind something that can rewrite them.
+  U+2028 and U+2029 so it cannot terminate the script tag. A runtime probe with an XSS
+  payload confirmed escaping in body text, meta tags and bootstrap data.
+- CSP hashes the inline hydration module (`'sha256-…'`) instead of allowing
+  `script-src 'unsafe-inline'`. `style-src` still needs inline styles for dynamic color
+  dots. COOP, CORP, HSTS (when secure) and standard hardening headers are set.
+- The SQLite directory is created `0700` and the DB/WAL/SHM files are `0600` on Unix.
+- The Docker runtime uses an unprivileged UID; bind-mounted `/data` must be writable by
+  that user (named volumes inherit the image ownership).
+- `cargo audit`: **no known vulnerabilities**; one unmaintained transitive `paste`
+  warning via Leptos. See [AUDIT.md](AUDIT.md) for the full security and accessibility
+  report, including residual risks.
 
 For production: serve behind HTTPS, set `COOKIE_SECURE=1`, use a strong
-`ADMIN_PASSWORD` on first boot, and back up the SQLite file.
+`ADMIN_PASSWORD` on first boot, add per-IP rate limiting at the reverse proxy, and back
+up the SQLite file.
 
 ## Docker
 
@@ -225,10 +233,13 @@ docker run --rm -p 3000:3000 \
 
 The image builds the WASM bundle with Trunk (which downloads wasm-bindgen and wasm-opt
 during the build), compiles the server, and serves everything from one process. The
-SQLite database lives in the `/data` volume.
+runtime image uses an unprivileged user (UID 10001); the SQLite database lives in the
+`/data` volume.
 
-For a bind mount, ensure the container user can write to the directory. If you do not
-terminate TLS at a reverse proxy, leave `COOKIE_SECURE=0` for local HTTP.
+For a bind mount, ensure the container user can write to the directory
+(`chown -R 10001:10001 ./data`). Named volumes inherit the correct ownership from the
+image. If you do not terminate TLS at a reverse proxy, leave `COOKIE_SECURE=0` for local
+HTTP.
 
 ## Tests
 
@@ -240,6 +251,9 @@ Covers seeding, project CRUD/reordering, Argon2 login, session invalidation, pas
 changes, language detection, API authentication, the SSR document and bootstrap
 escaping. The UI has been exercised with headless Chrome for hydration, language
 persistence, GitLab filtering, mobile navigation and a create/edit/delete CMS flow.
+
+See [AUDIT.md](AUDIT.md) for the security/accessibility findings, fixes and residual
+risks.
 
 ## Screenshots
 

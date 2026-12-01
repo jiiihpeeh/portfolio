@@ -30,13 +30,15 @@ FROM debian:bookworm-slim AS runtime
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --user-group app \
+    && mkdir -p /data \
+    && chown app:app /data \
+    && chmod 700 /data
 
 WORKDIR /app
 COPY --from=server /app/target/release/portfolio-server /usr/local/bin/portfolio-server
 COPY --from=web /app/frontend/dist /app/frontend/dist
-
-RUN mkdir -p /data
 
 ENV PORT=3000 \
     STATIC_DIR=/app/frontend/dist \
@@ -44,6 +46,8 @@ ENV PORT=3000 \
 
 EXPOSE 3000
 VOLUME ["/data"]
+
+USER app
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
     CMD curl -fsS http://127.0.0.1:3000/api/health || exit 1

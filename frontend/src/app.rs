@@ -52,11 +52,12 @@ fn NotFoundPage() -> impl IntoView {
 
     view! {
         <div class="notfound-shell">
+            <a class="skip-link" href="#main-content">{move || text().skip_to_content}</a>
             <header class="notfound-header">
                 <Brand/>
                 <LangSwitch/>
             </header>
-            <main class="notfound-main">
+            <main class="notfound-main" id="main-content">
                 <div class="notfound-card">
                     <span class="eyebrow">"// 404"</span>
                     <h1>{move || text().notfound_title}</h1>
