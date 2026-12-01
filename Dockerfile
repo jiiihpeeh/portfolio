@@ -19,7 +19,7 @@ RUN cd frontend && trunk build --release
 FROM rust:1-slim-bookworm AS server
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential pkg-config \
+    && apt-get install -y --no-install-recommends build-essential cmake pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

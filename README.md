@@ -14,10 +14,13 @@ projects are pulled from both [GitHub](https://github.com/jiiihpeeh) and
 - **Finnish and English** — full UI and content localisation, `Accept-Language`
   detection, a remembered cookie, and `?lang=fi|en` overrides.
 - **Built-in CMS** at `/admin` — create, edit, delete, publish, feature and reorder
-  projects; edit hero/about/contact/meta copy; change the password.
+  projects; import metadata from a GitHub/GitLab repository; edit hero/about/contact/meta
+  copy; change the password.
 - **Two platforms** — GitHub and GitLab are first-class project sources with their own
-  labels and filters.
-- **SQLite** storage with a schema migration for older databases.
+  labels, filters and a metadata importer.
+- **Turso-ready storage** — local SQLite by default; set `TURSO_DATABASE_URL` and
+  `TURSO_AUTH_TOKEN` to use Turso Cloud through the same libSQL client.
+- **SQLite/libSQL** storage with idempotent schema upgrades.
 - **Argon2id password hashing** and hashed, httpOnly session cookies.
 - **One process, no CDN** — Axum serves the API, SSR pages, WASM, CSS, self-hosted
   fonts and the avatar. No third-party runtime requests.
@@ -32,7 +35,7 @@ projects are pulled from both [GitHub](https://github.com/jiiihpeeh) and
 | Frontend | [Leptos](https://leptos.dev) 0.8 (SSR + hydrate), Rust → WASM |
 | Build | [Trunk](https://trunkrs.dev) 0.22 |
 | Backend | [Axum](https://github.com/tokio-rs/axum) 0.8, Tokio |
-| Data | SQLite via `rusqlite` (WAL mode), JSON copy for site content |
+| Data | SQLite/libSQL via `libsql` — local file or Turso Cloud |
 | Auth | Argon2id, SHA-256-hashed session tokens, httpOnly cookies |
 | Styling | Hand-written CSS, self-hosted Space Grotesk / Inter / JetBrains Mono |
 
@@ -81,12 +84,36 @@ STATIC_DIR=frontend/dist ADMIN_PASSWORD='a-long-password' ./target/release/portf
 
 `make build` runs `trunk build --release` and `cargo build --release -p portfolio-server`.
 
+### Turso Cloud
+
+Turso is optional. To use it instead of the local SQLite file:
+
+```bash
+turso db create portfolio
+turso db show portfolio --url        # TURSO_DATABASE_URL
+turso db tokens create portfolio     # TURSO_AUTH_TOKEN
+
+TURSO_DATABASE_URL='libsql://…' \
+TURSO_AUTH_TOKEN='…' \
+ADMIN_PASSWORD='a-long-password' \
+cargo run -p portfolio-server
+```
+
+On first boot the app creates the schema, seeds the project shelf and creates the admin
+account in Turso. Local database files and `/data` volumes are ignored in this mode.
+The remote path is tested against the open-source libSQL server; the same libSQL client
+is used for Turso Cloud.
+
 ## Configuration
 
 | Variable | Default | Description |
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP port |
-| `DATABASE_PATH` | `data/portfolio.db` | SQLite file; the parent directory is created |
+| `DATABASE_PATH` | `data/portfolio.db` | Local SQLite file; the parent directory is created |
+| `TURSO_DATABASE_URL` | — | Turso/libSQL URL; enables remote mode and ignores `DATABASE_PATH` |
+| `TURSO_AUTH_TOKEN` | — | Turso auth token; required by Turso Cloud, optional for a local libSQL server |
+| `GITHUB_TOKEN` | — | Optional token for the CMS repo importer (rate limits/private repos) |
+| `GITLAB_TOKEN` | — | Optional token for the CMS repo importer (rate limits/private repos) |
 | `STATIC_DIR` | `frontend/dist` | Trunk output served by Axum |
 | `ADMIN_USERNAME` | `admin` | Used only when creating the first account |
 | `ADMIN_PASSWORD` | generated | Used only when creating the first account; 12–1024 characters |
@@ -100,6 +127,11 @@ Sign in at `/admin`.
 - **Projects** — all fields are editable in both languages: name, year, language,
   summary (EN/FI), topics, repository URL, homepage, stars, source (GitHub/GitLab),
   kind (original/fork), published and featured. Reorder with the arrow buttons.
+- **Import repo** — paste `owner/repo` or a GitHub/GitLab URL, fetch repository
+  metadata (name, description, language, stars, topics, homepage, year, fork/archive
+  state), then review it in the normal editor. “Create draft” pre-fills the editor as an
+  unpublished project; nothing is saved until you press Save. The Finnish summary is
+  intentionally left blank for translation.
 - **Site copy** — display name, handle, GitHub/GitLab URLs, repository count, start
   year, role, headline, intro, about, availability, now, contact and meta title/description.
 - **Account** — change the password (all sessions are invalidated and a fresh one is
@@ -130,6 +162,7 @@ GET    /api/admin/session
 PUT    /api/admin/password
 GET    /api/admin/projects
 POST   /api/admin/projects
+POST   /api/admin/repo-preview
 PUT    /api/admin/projects/{id}
 DELETE /api/admin/projects/{id}
 PUT    /api/admin/order
@@ -153,8 +186,8 @@ PUT    /api/admin/site
 ```
                  ┌──────────────────────────────┐
 HTTP request ───▶│ Axum                          │
-                 │  /api/*  → JSON + SQLite      │
-                 │  /       → SSR shell + page   │──▶ SQLite (WAL)
+                 │  /api/*  → JSON + libSQL      │
+                 │  /       → SSR shell + page   │──▶ SQLite (local) / Turso
                  │  /admin  → SSR CMS/login      │
                  │  assets  → dist (WASM, CSS…)  │
                  └───────────────┬──────────────┘
@@ -171,7 +204,7 @@ HTTP request ───▶│ Axum                          │
 - There is no client router. `/` and `/admin` are real server routes; links between
   them are normal navigations.
 - Server-side mutations use the JSON API; public content is read directly from
-  SQLite during SSR.
+  SQLite/Turso during SSR.
 
 ## Project layout
 
@@ -205,19 +238,28 @@ Makefile, Dockerfile
 - CMS content is rendered as text by Leptos, and bootstrap JSON escapes `<`, `>`, `&`,
   U+2028 and U+2029 so it cannot terminate the script tag. A runtime probe with an XSS
   payload confirmed escaping in body text, meta tags and bootstrap data.
+- The repo importer is admin-only and only ever calls the fixed
+  `api.github.com`/`gitlab.com` hosts. Repository paths are allow-listed, so it cannot
+  be used as an SSRF proxy. Provider tokens stay server-side.
+- Turso mode sends queries with libSQL over TLS and reads the auth token from the
+  environment; the token is never exposed to the browser or logged. Note that libSQL
+  0.10's remote transport currently pulls a legacy TLS/H2 stack with upstream advisories;
+  see [AUDIT.md](AUDIT.md). Default local mode does not use that transport.
+- `cargo audit` reports **8 advisories**, all confined to libSQL's remote TLS/H2
+  transport and only exercised in Turso mode, plus two unmaintained-crate warnings
+  (`paste`, `rustls-pemfile`). The local SQLite path does not use that transport, but the
+  crates are linked. See [AUDIT.md](AUDIT.md) for the full tradeoff and residual risks.
 - CSP hashes the inline hydration module (`'sha256-…'`) instead of allowing
   `script-src 'unsafe-inline'`. `style-src` still needs inline styles for dynamic color
   dots. COOP, CORP, HSTS (when secure) and standard hardening headers are set.
-- The SQLite directory is created `0700` and the DB/WAL/SHM files are `0600` on Unix.
+- The local database directory is created `0700` and the DB/WAL/SHM files are `0600` on
+  Unix.
 - The Docker runtime uses an unprivileged UID; bind-mounted `/data` must be writable by
   that user (named volumes inherit the image ownership).
-- `cargo audit`: **no known vulnerabilities**; one unmaintained transitive `paste`
-  warning via Leptos. See [AUDIT.md](AUDIT.md) for the full security and accessibility
-  report, including residual risks.
 
 For production: serve behind HTTPS, set `COOKIE_SECURE=1`, use a strong
 `ADMIN_PASSWORD` on first boot, add per-IP rate limiting at the reverse proxy, and back
-up the SQLite file.
+up the database (SQLite backup or Turso's built-in backups).
 
 ## Docker
 
@@ -236,6 +278,17 @@ during the build), compiles the server, and serves everything from one process. 
 runtime image uses an unprivileged user (UID 10001); the SQLite database lives in the
 `/data` volume.
 
+For Turso, skip the volume and pass the two Turso variables:
+
+```bash
+docker run --rm -p 3000:3000 \
+  -e TURSO_DATABASE_URL='libsql://…' \
+  -e TURSO_AUTH_TOKEN='…' \
+  -e ADMIN_PASSWORD='a-long-password' \
+  -e COOKIE_SECURE=1 \
+  jiiihpeeh-portfolio
+```
+
 For a bind mount, ensure the container user can write to the directory
 (`chown -R 10001:10001 ./data`). Named volumes inherit the correct ownership from the
 image. If you do not terminate TLS at a reverse proxy, leave `COOKIE_SECURE=0` for local
@@ -248,9 +301,12 @@ cargo test --workspace
 ```
 
 Covers seeding, project CRUD/reordering, Argon2 login, session invalidation, password
-changes, language detection, API authentication, the SSR document and bootstrap
-escaping. The UI has been exercised with headless Chrome for hydration, language
-persistence, GitLab filtering, mobile navigation and a create/edit/delete CMS flow.
+changes, repo path sanitisation, v1 schema upgrade, language detection, API
+authentication, the SSR document and bootstrap escaping. The UI has been exercised with
+headless Chrome for hydration, language persistence, GitLab filtering, mobile navigation,
+GitHub/GitLab repo import, and a create/edit/delete CMS flow. Turso mode was exercised
+against a local libSQL server, including seed, sessions, writes, transactions and idle
+reconnects.
 
 See [AUDIT.md](AUDIT.md) for the security/accessibility findings, fixes and residual
 risks.
@@ -261,9 +317,13 @@ risks.
 | --- | --- |
 | ![English home](docs/screenshot-hero-en.png) | ![CMS editor](docs/screenshot-admin-editor.png) |
 
-| Mobile | GitLab archive |
+| Repo import | Mobile |
 | --- | --- |
-| ![Mobile](docs/screenshot-mobile-hero.png) | ![GitLab archive](docs/screenshot-archive-gitlab.png) |
+| ![Repo import](docs/screenshot-admin-import.png) | ![Mobile](docs/screenshot-mobile-hero.png) |
+
+| GitLab archive |
+| --- |
+| ![GitLab archive](docs/screenshot-archive-gitlab.png) |
 
 Full-page captures: [Finnish](docs/screenshot-home-fi.png) ·
 [English](docs/screenshot-home-en.png) · [Mobile](docs/screenshot-mobile-fi.png).
@@ -271,8 +331,12 @@ Full-page captures: [Finnish](docs/screenshot-home-fi.png) ·
 ## Notes and limitations
 
 - Site copy is stored as one JSON document; projects use relational columns.
+- Local mode is a single SQLite file; Turso mode uses the same schema through libSQL.
 - No image uploads: the avatar is a local asset and project cards are text-first.
-- No automatic GitHub/GitLab synchronisation; the seed is curated and the CMS is the
-  editing surface. Adding a sync job would be a natural next step.
+- The repo importer runs on demand. It does not bulk-sync or overwrite existing projects;
+  imported metadata becomes an unpublished draft for review.
+- Turso remote support uses libSQL's HTTP client. Its dependency tree currently carries
+  upstream TLS/H2 advisories; see [AUDIT.md](AUDIT.md) before choosing it for a
+  high-assurance deployment. Local mode is unaffected.
 - The project is intentionally a one-editor CMS. Multi-user roles would need another
   table and permission checks.

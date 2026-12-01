@@ -4,6 +4,7 @@ pub mod cookies;
 pub mod db;
 pub mod error;
 pub mod pages;
+pub mod repos;
 
 pub use api::{build_app, AppState};
 pub use config::Config;

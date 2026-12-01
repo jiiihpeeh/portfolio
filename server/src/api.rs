@@ -8,7 +8,7 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use portfolio_shared::{
     validate_project, validate_site, ChangePasswordRequest, LoginRequest, OrderRequest, Project,
-    ProjectInput, SessionInfo, SiteContent,
+    ProjectInput, RepoPreview, RepoPreviewRequest, SessionInfo, SiteContent,
 };
 use serde_json::json;
 use tokio::sync::Semaphore;
@@ -21,6 +21,7 @@ use crate::cookies::cookie_value;
 use crate::db::{AuthUser, Db, SESSION_TTL_SECONDS};
 use crate::error::AppError;
 use crate::pages::Assets;
+use crate::repos::RepoClient;
 
 const SESSION_COOKIE: &str = "portfolio_session";
 
@@ -30,13 +31,15 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub assets: Arc<Assets>,
     pub login_slots: Arc<Semaphore>,
+    pub repo_client: RepoClient,
 }
 
 impl AppState {
-    pub(crate) fn authenticate(&self, headers: &HeaderMap) -> Result<AuthUser, AppError> {
+    pub(crate) async fn authenticate(&self, headers: &HeaderMap) -> Result<AuthUser, AppError> {
         let token = cookie_value(headers, SESSION_COOKIE).ok_or(AppError::Unauthorized)?;
         self.db
-            .user_for_session(&token)?
+            .user_for_session(&token)
+            .await?
             .ok_or(AppError::Unauthorized)
     }
 }
@@ -105,6 +108,7 @@ pub fn api_router(state: AppState) -> Router {
         .route("/admin/session", get(current_session))
         .route("/admin/password", put(change_password))
         .route("/admin/projects", get(admin_projects).post(create_project))
+        .route("/admin/repo-preview", post(repo_preview))
         .route(
             "/admin/projects/{id}",
             put(update_project).delete(delete_project),
@@ -119,11 +123,11 @@ async fn health() -> Json<serde_json::Value> {
 }
 
 async fn public_projects(State(state): State<AppState>) -> Result<Json<Vec<Project>>, AppError> {
-    Ok(Json(state.db.list_projects(true)?))
+    Ok(Json(state.db.list_projects(true).await?))
 }
 
 async fn public_site(State(state): State<AppState>) -> Result<Json<SiteContent>, AppError> {
-    Ok(Json(state.db.get_site()?))
+    Ok(Json(state.db.get_site().await?))
 }
 
 async fn login(
@@ -150,17 +154,14 @@ async fn login(
         .await
         .map_err(AppError::internal)?;
 
-    let db = state.db.clone();
-    let lookup = tokio::task::spawn_blocking(move || db.verify_login(&username, &password))
-        .await
-        .map_err(AppError::internal)??;
+    let lookup = state.db.verify_login(&username, &password).await?;
 
     let Some(user) = lookup else {
         tokio::time::sleep(Duration::from_millis(400)).await;
         return Err(AppError::Unauthorized);
     };
 
-    let token = state.db.create_session(user.id)?;
+    let token = state.db.create_session(user.id).await?;
     let mut response = Json(SessionInfo {
         username: user.username,
     })
@@ -174,7 +175,7 @@ async fn login(
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Some(token) = cookie_value(&headers, SESSION_COOKIE) {
-        if let Err(error) = state.db.delete_session(&token) {
+        if let Err(error) = state.db.delete_session(&token).await {
             tracing::warn!(%error, "failed to delete session");
         }
     }
@@ -191,7 +192,7 @@ async fn current_session(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<SessionInfo>, AppError> {
-    let user = state.authenticate(&headers)?;
+    let user = state.authenticate(&headers).await?;
     Ok(Json(SessionInfo {
         username: user.username,
     }))
@@ -202,7 +203,7 @@ async fn change_password(
     headers: HeaderMap,
     Json(request): Json<ChangePasswordRequest>,
 ) -> Result<Response, AppError> {
-    let user = state.authenticate(&headers)?;
+    let user = state.authenticate(&headers).await?;
 
     if request.new_password.chars().count() < 12 || request.new_password.chars().count() > 200 {
         return Err(AppError::BadRequest(
@@ -219,13 +220,10 @@ async fn change_password(
         .await
         .map_err(AppError::internal)?;
 
-    let db = state.db.clone();
-    let current = request.current_password;
-    let new_password = request.new_password;
-    let changed =
-        tokio::task::spawn_blocking(move || db.change_password(user.id, &current, &new_password))
-            .await
-            .map_err(AppError::internal)??;
+    let changed = state
+        .db
+        .change_password(user.id, &request.current_password, &request.new_password)
+        .await?;
 
     if !changed {
         return Err(AppError::BadRequest(
@@ -233,7 +231,7 @@ async fn change_password(
         ));
     }
 
-    let token = state.db.create_session(user.id)?;
+    let token = state.db.create_session(user.id).await?;
     let mut response = Json(SessionInfo {
         username: user.username,
     })
@@ -245,12 +243,26 @@ async fn change_password(
     Ok(response)
 }
 
+async fn repo_preview(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<RepoPreviewRequest>,
+) -> Result<Json<RepoPreview>, AppError> {
+    state.authenticate(&headers).await?;
+    Ok(Json(
+        state
+            .repo_client
+            .preview(request.source, &request.repo)
+            .await?,
+    ))
+}
+
 async fn admin_projects(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<Project>>, AppError> {
-    state.authenticate(&headers)?;
-    Ok(Json(state.db.list_projects(false)?))
+    state.authenticate(&headers).await?;
+    Ok(Json(state.db.list_projects(false).await?))
 }
 
 async fn create_project(
@@ -258,9 +270,9 @@ async fn create_project(
     headers: HeaderMap,
     Json(input): Json<ProjectInput>,
 ) -> Result<(StatusCode, Json<Project>), AppError> {
-    state.authenticate(&headers)?;
+    state.authenticate(&headers).await?;
     validate_project(&input).map_err(AppError::BadRequest)?;
-    let project = state.db.create_project(&input)?;
+    let project = state.db.create_project(&input).await?;
     Ok((StatusCode::CREATED, Json(project)))
 }
 
@@ -270,9 +282,9 @@ async fn update_project(
     Path(id): Path<String>,
     Json(input): Json<ProjectInput>,
 ) -> Result<Json<Project>, AppError> {
-    state.authenticate(&headers)?;
+    state.authenticate(&headers).await?;
     validate_project(&input).map_err(AppError::BadRequest)?;
-    match state.db.update_project(&id, &input)? {
+    match state.db.update_project(&id, &input).await? {
         Some(project) => Ok(Json(project)),
         None => Err(AppError::NotFound),
     }
@@ -283,8 +295,8 @@ async fn delete_project(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<StatusCode, AppError> {
-    state.authenticate(&headers)?;
-    if state.db.delete_project(&id)? {
+    state.authenticate(&headers).await?;
+    if state.db.delete_project(&id).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(AppError::NotFound)
@@ -296,10 +308,11 @@ async fn reorder_projects(
     headers: HeaderMap,
     Json(request): Json<OrderRequest>,
 ) -> Result<StatusCode, AppError> {
-    state.authenticate(&headers)?;
+    state.authenticate(&headers).await?;
     state
         .db
         .reorder_projects(&request.ids)
+        .await
         .map_err(|error| AppError::BadRequest(error.to_string()))?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -308,8 +321,8 @@ async fn admin_site(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<SiteContent>, AppError> {
-    state.authenticate(&headers)?;
-    Ok(Json(state.db.get_site()?))
+    state.authenticate(&headers).await?;
+    Ok(Json(state.db.get_site().await?))
 }
 
 async fn update_site(
@@ -317,9 +330,9 @@ async fn update_site(
     headers: HeaderMap,
     Json(site): Json<SiteContent>,
 ) -> Result<Json<SiteContent>, AppError> {
-    state.authenticate(&headers)?;
+    state.authenticate(&headers).await?;
     validate_site(&site).map_err(AppError::BadRequest)?;
-    Ok(Json(state.db.update_site(&site)?))
+    Ok(Json(state.db.update_site(&site).await?))
 }
 
 fn session_cookie(token: &str, secure: bool, max_age: i64) -> HeaderValue {
@@ -341,13 +354,19 @@ mod tests {
 
     const PASSWORD: &str = "test-password-123";
 
-    fn test_state(dir: &std::path::Path) -> AppState {
-        let (db, _) = Db::open(&dir.join("test.db"), "admin", Some(PASSWORD)).expect("db");
+    async fn test_state(dir: &std::path::Path) -> AppState {
+        let (db, _) = Db::open(&dir.join("test.db"), None, "admin", Some(PASSWORD))
+            .await
+            .expect("db");
         AppState {
             db: Arc::new(db),
             config: Arc::new(Config {
                 port: 0,
                 database_path: dir.join("test.db"),
+                turso_url: None,
+                turso_token: None,
+                github_token: None,
+                gitlab_token: None,
                 static_dir: dir.to_path_buf(),
                 cookie_secure: false,
                 admin_username: "admin".into(),
@@ -355,6 +374,7 @@ mod tests {
             }),
             assets: Arc::new(Assets::empty()),
             login_slots: Arc::new(Semaphore::new(2)),
+            repo_client: RepoClient::new(None, None).expect("repo client"),
         }
     }
 
@@ -371,7 +391,7 @@ mod tests {
     #[tokio::test]
     async fn public_endpoints_and_admin_auth() {
         let dir = tempfile::tempdir().expect("temp");
-        let app = Router::new().nest("/api", api_router(test_state(dir.path())));
+        let app = Router::new().nest("/api", api_router(test_state(dir.path()).await));
 
         let response = app
             .clone()
@@ -445,16 +465,17 @@ mod tests {
     #[tokio::test]
     async fn authenticated_project_lifecycle() {
         let dir = tempfile::tempdir().expect("temp");
-        let state = test_state(dir.path());
+        let state = test_state(dir.path()).await;
         let app = Router::new().nest("/api", api_router(state.clone()));
 
         // Create a session directly to keep the test focused on the API.
         let user = state
             .db
             .verify_login("admin", PASSWORD)
+            .await
             .expect("login")
             .expect("user");
-        let token = state.db.create_session(user.id).expect("session");
+        let token = state.db.create_session(user.id).await.expect("session");
         let cookie = format!("portfolio_session={token}");
 
         let input = ProjectInput::from(

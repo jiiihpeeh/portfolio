@@ -17,11 +17,18 @@ async fn main() -> anyhow::Result<()> {
 
     let config = Config::from_env();
 
+    let turso = config
+        .turso_url
+        .as_deref()
+        .map(|url| (url, config.turso_token.as_deref().unwrap_or("")));
+
     let (db, generated_password) = Db::open(
         &config.database_path,
+        turso,
         &config.admin_username,
         config.admin_password.as_deref(),
     )
+    .await
     .with_context(|| "initializing the database")?;
 
     if let Some(password) = generated_password {
@@ -45,6 +52,10 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let assets = portfolio_server::Assets::discover(&config.static_dir);
+    let repo_client = portfolio_server::repos::RepoClient::new(
+        config.github_token.clone(),
+        config.gitlab_token.clone(),
+    )?;
     let login_slots = std::thread::available_parallelism()
         .map(|threads| threads.get())
         .unwrap_or(2)
@@ -55,6 +66,7 @@ async fn main() -> anyhow::Result<()> {
         config: Arc::new(config.clone()),
         assets: Arc::new(assets),
         login_slots: Arc::new(tokio::sync::Semaphore::new(login_slots)),
+        repo_client,
     };
 
     let app = build_app(state);
@@ -63,9 +75,13 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("binding port {}", config.port))?;
 
     tracing::info!(
-        "jiiihpeeh portfolio listening on http://127.0.0.1:{} (database: {})",
+        "jiiihpeeh portfolio listening on http://127.0.0.1:{} ({})",
         config.port,
-        config.database_path.display()
+        if config.turso_url.is_some() {
+            "database: Turso".to_string()
+        } else {
+            format!("database: {}", config.database_path.display())
+        }
     );
 
     axum::serve(listener, app).await?;

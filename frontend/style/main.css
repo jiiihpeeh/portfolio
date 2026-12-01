@@ -2340,6 +2340,87 @@ p {
   overflow: hidden;
 }
 
+.admin-modal--import {
+  max-width: 620px;
+}
+
+.import-fields {
+  margin-top: 18px;
+}
+
+.import-actions {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin-top: 18px;
+}
+
+.import-actions .btn {
+  flex: none;
+}
+
+.import-hint {
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.7;
+  max-width: 38ch;
+}
+
+.repo-preview {
+  margin-top: 22px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 40%),
+    var(--panel);
+}
+
+.repo-preview-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.repo-preview h3 {
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+.repo-preview-path {
+  display: block;
+  margin-top: 3px;
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.repo-preview-desc {
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.repo-preview .topic-row {
+  margin-top: 14px;
+}
+
+.repo-preview-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
 .admin-modal-head {
   display: flex;
   align-items: flex-start;
@@ -2674,6 +2755,10 @@ p {
 
   .admin-modal-backdrop {
     padding: 12px;
+  }
+
+  .import-actions {
+    flex-direction: column;
   }
 
   .admin-modal-body {

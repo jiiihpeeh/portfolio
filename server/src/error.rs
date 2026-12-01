@@ -24,8 +24,8 @@ impl AppError {
     }
 }
 
-impl From<rusqlite::Error> for AppError {
-    fn from(error: rusqlite::Error) -> Self {
+impl From<libsql::Error> for AppError {
+    fn from(error: libsql::Error) -> Self {
         Self::internal(error)
     }
 }

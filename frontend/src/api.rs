@@ -1,7 +1,7 @@
 use gloo_net::http::{Request, Response};
 use portfolio_shared::{
-    ChangePasswordRequest, LoginRequest, OrderRequest, Project, ProjectInput, SessionInfo,
-    SiteContent,
+    ChangePasswordRequest, LoginRequest, OrderRequest, Project, ProjectInput, ProjectSource,
+    RepoPreview, RepoPreviewRequest, SessionInfo, SiteContent,
 };
 
 #[derive(Clone, Debug)]
@@ -186,4 +186,19 @@ pub async fn change_password(current: &str, new_password: &str) -> Result<String
     let response = check(response).await?;
     let info = response.json::<SessionInfo>().await.map_err(network)?;
     Ok(info.username)
+}
+
+pub async fn fetch_repo_preview(
+    source: ProjectSource,
+    repo: String,
+) -> Result<RepoPreview, ApiError> {
+    let body = RepoPreviewRequest { source, repo };
+    let response = Request::post("/api/admin/repo-preview")
+        .json(&body)
+        .map_err(network)?
+        .send()
+        .await
+        .map_err(network)?;
+    let response = check(response).await?;
+    response.json::<RepoPreview>().await.map_err(network)
 }

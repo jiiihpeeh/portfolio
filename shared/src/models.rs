@@ -209,6 +209,32 @@ pub struct OrderRequest {
     pub ids: Vec<String>,
 }
 
+/// A repository lookup entered in the CMS. `repo` is `owner/name` for GitHub
+/// or a possibly nested `group/subgroup/name` path for GitLab.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RepoPreviewRequest {
+    pub source: ProjectSource,
+    pub repo: String,
+}
+
+/// Normalized repository metadata returned to the CMS importer.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RepoPreview {
+    pub source: ProjectSource,
+    pub repo: String,
+    pub name: String,
+    pub description: String,
+    pub language: String,
+    pub stars: u32,
+    pub topics: Vec<String>,
+    pub homepage: Option<String>,
+    pub url: String,
+    pub year: u16,
+    pub kind: ProjectKind,
+    pub archived: bool,
+    pub default_branch: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

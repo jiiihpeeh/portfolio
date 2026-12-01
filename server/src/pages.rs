@@ -146,12 +146,12 @@ async fn render_page_for(
     use portfolio_frontend::bootstrap::Page;
 
     let lang = detect_lang(headers, uri);
-    let site = state.db.get_site()?;
+    let site = state.db.get_site().await?;
 
     let (projects, admin_user) = match page {
-        Page::Home => (state.db.list_projects(true)?, None),
-        Page::Admin => match state.authenticate(headers) {
-            Ok(user) => (state.db.list_projects(false)?, Some(user.username)),
+        Page::Home => (state.db.list_projects(true).await?, None),
+        Page::Admin => match state.authenticate(headers).await {
+            Ok(user) => (state.db.list_projects(false).await?, Some(user.username)),
             Err(_) => (Vec::new(), None),
         },
         Page::NotFound => (Vec::new(), None),

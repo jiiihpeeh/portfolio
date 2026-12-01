@@ -69,6 +69,10 @@ pub fn validate_project(input: &ProjectInput) -> Result<(), String> {
     if input.summary.en.chars().count() > 800 || input.summary.fi.chars().count() > 800 {
         return Err("Summary is too long (max 800 characters per language).".into());
     }
+    if input.published && (input.summary.en.trim().is_empty() || input.summary.fi.trim().is_empty())
+    {
+        return Err("Published projects need a summary in both languages.".into());
+    }
     if input.topics.len() > 12 {
         return Err("Use at most 12 topics.".into());
     }

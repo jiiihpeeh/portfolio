@@ -1,6 +1,6 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use portfolio_shared::{Localized, Project, ProjectInput, ProjectKind, ProjectSource};
+use portfolio_shared::{Localized, Project, ProjectInput, ProjectKind, ProjectSource, RepoPreview};
 use web_sys::SubmitEvent;
 
 use crate::api;
@@ -45,6 +45,7 @@ struct AdminCtx {
     site: RwSignal<portfolio_shared::SiteContent>,
     tab: RwSignal<Tab>,
     editing: RwSignal<Option<Draft>>,
+    import_open: RwSignal<bool>,
     notice: RwSignal<Option<Notice>>,
     busy: RwSignal<bool>,
 }
@@ -114,6 +115,30 @@ impl Draft {
         }
     }
 
+    fn from_preview(preview: RepoPreview) -> Self {
+        Self {
+            is_new: true,
+            id: String::new(),
+            name: preview.name,
+            year: preview.year.to_string(),
+            language: if preview.language.trim().is_empty() {
+                "Other".into()
+            } else {
+                preview.language
+            },
+            summary_en: preview.description,
+            summary_fi: String::new(),
+            topics: preview.topics.join(", "),
+            url: preview.url,
+            homepage: preview.homepage.unwrap_or_default(),
+            stars: preview.stars.to_string(),
+            featured: false,
+            published: false,
+            kind: preview.kind,
+            source: preview.source,
+        }
+    }
+
     fn to_input(&self) -> Result<ProjectInput, &'static str> {
         let year = self.year.trim().parse::<u16>().map_err(|_| "year")?;
         let stars = self.stars.trim().parse::<u32>().map_err(|_| "stars")?;
@@ -164,6 +189,7 @@ pub fn AdminPage(initial_user: Option<String>) -> impl IntoView {
         site,
         tab: RwSignal::new(Tab::Projects),
         editing: RwSignal::new(None),
+        import_open: RwSignal::new(false),
         notice: RwSignal::new(None),
         busy: RwSignal::new(false),
     };
@@ -391,6 +417,9 @@ fn Dashboard() -> impl IntoView {
             <Show when=move || ctx.editing.get().is_some() fallback=|| ()>
                 <ProjectEditor/>
             </Show>
+            <Show when=move || ctx.import_open.get() fallback=|| ()>
+                <ImportRepoDialog/>
+            </Show>
         </div>
     }
 }
@@ -461,6 +490,10 @@ fn ProjectsPanel() -> impl IntoView {
                         prop:value=move || query.get()
                         on:input=move |event| query.set(event_target_value(&event))
                     />
+                    <button class="btn btn-ghost btn-small" type="button" on:click=move |_| ctx.import_open.set(true)>
+                        {move || text().import_repo}
+                        <span aria-hidden="true">"↧"</span>
+                    </button>
                     <button class="btn btn-primary btn-small" type="button" on:click=new_project>
                         {move || text().new_project}
                         <span aria-hidden="true">"+"</span>
@@ -663,6 +696,172 @@ fn delete_project(ctx: AdminCtx, id: String) {
             Err(error) => report_error(ctx, error),
         }
     });
+}
+
+#[component]
+fn ImportRepoDialog() -> impl IntoView {
+    let ctx = admin_ctx();
+    let lang = use_lang();
+    let text = move || admin_text(lang.0.get());
+
+    let source = RwSignal::new(ProjectSource::GitHub);
+    let repo = RwSignal::new(String::new());
+    let preview = RwSignal::new(None::<RepoPreview>);
+    let loading = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
+
+    let close = move |_| ctx.import_open.set(false);
+
+    let fetch = move |event: SubmitEvent| {
+        event.prevent_default();
+        if loading.get_untracked() {
+            return;
+        }
+
+        let value = repo.get_untracked().trim().to_string();
+        if value.is_empty() {
+            error.set(Some(
+                admin_text(ctx.lang.0.get_untracked()).error_fields.into(),
+            ));
+            return;
+        }
+
+        loading.set(true);
+        preview.set(None);
+        error.set(None);
+        let source = source.get_untracked();
+
+        spawn_local(async move {
+            match api::fetch_repo_preview(source, value).await {
+                Ok(fetched) => preview.set(Some(fetched)),
+                Err(fetch_error) => error.set(Some(fetch_error.message)),
+            }
+            loading.set(false);
+        });
+    };
+
+    let use_preview = move |_| {
+        if let Some(fetched) = preview.get_untracked() {
+            ctx.editing.set(Some(Draft::from_preview(fetched)));
+            ctx.import_open.set(false);
+        }
+    };
+
+    view! {
+        <div class="admin-modal-backdrop">
+            <form class="admin-modal admin-modal--import" role="dialog" aria-modal="true" aria-labelledby="import-title" on:submit=fetch>
+                <header class="admin-modal-head">
+                    <div>
+                        <span class="eyebrow">"// CMS"</span>
+                        <h2 id="import-title">{move || text().import_title}</h2>
+                    </div>
+                    <button type="button" class="icon-button" aria-label=move || text().close on:click=close>
+                        <span aria-hidden="true">"×"</span>
+                    </button>
+                </header>
+
+                <div class="admin-modal-body">
+                    <p class="admin-subtitle">{move || text().import_subtitle}</p>
+
+                    <div class="form-grid two import-fields">
+                        <label class="field">
+                            <span class="field-label">{move || text().import_source}</span>
+                            <select
+                                prop:value=move || source.get().as_str()
+                                on:change=move |event| {
+                                    let value = event_target_value(&event);
+                                    source.set(if value == "gitlab" { ProjectSource::GitLab } else { ProjectSource::GitHub });
+                                    preview.set(None);
+                                    error.set(None);
+                                }
+                            >
+                                <option value="github">{move || text().source_github}</option>
+                                <option value="gitlab">{move || text().source_gitlab}</option>
+                            </select>
+                        </label>
+                        <label class="field">
+                            <span class="field-label">{move || text().import_path}</span>
+                            <input
+                                type="text"
+                                name="repo"
+                                required
+                                placeholder=move || text().import_placeholder
+                                prop:value=move || repo.get()
+                                on:input=move |event| {
+                                    repo.set(event_target_value(&event));
+                                    preview.set(None);
+                                    error.set(None);
+                                }
+                            />
+                        </label>
+                    </div>
+
+                    <div class="import-actions">
+                        <button class="btn btn-primary btn-small" type="submit" disabled=move || loading.get()>
+                            {move || if loading.get() { text().import_fetching } else { text().import_fetch }}
+                            <span aria-hidden="true">"↓"</span>
+                        </button>
+                        <p class="import-hint">{move || text().import_hint}</p>
+                    </div>
+
+                    {move || error.get().map(|message| view! {
+                        <p class="form-error" role="alert">{message}</p>
+                    })}
+
+                    {move || preview.get().map(|fetched| {
+                        let source_class = if fetched.source == ProjectSource::GitLab {
+                            "source-tag is-gitlab"
+                        } else {
+                            "source-tag"
+                        };
+                        let archived = fetched.archived;
+                        let topics = fetched.topics.iter().cloned().map(|topic| view! {
+                            <span class="topic">"#" {topic}</span>
+                        }).collect_view();
+
+                        view! {
+                            <div class="repo-preview">
+                                <div class="repo-preview-top">
+                                    <span class=source_class>{fetched.source.label()}</span>
+                                    {archived.then(|| view! {
+                                        <span class="badge badge-fork">{move || text().import_archived}</span>
+                                    })}
+                                </div>
+                                <h3>{fetched.name}</h3>
+                                <span class="mono repo-preview-path">{fetched.repo}</span>
+                                <p class="repo-preview-desc">
+                                    {if fetched.description.trim().is_empty() { "—".to_string() } else { fetched.description }}
+                                </p>
+                                <div class="topic-row">{topics}</div>
+                                <div class="repo-preview-meta">
+                                    <span>{fetched.language}</span>
+                                    <span class="meta-sep">"·"</span>
+                                    <span>"★ " {fetched.stars}</span>
+                                    <span class="meta-sep">"·"</span>
+                                    <span>{fetched.year}</span>
+                                </div>
+                            </div>
+                        }
+                    })}
+                </div>
+
+                <footer class="admin-modal-foot">
+                    <div></div>
+                    <div class="admin-modal-actions">
+                        <button type="button" class="btn btn-ghost btn-small" on:click=close>
+                            {move || text().cancel}
+                        </button>
+                        {move || preview.get().map(|_| view! {
+                            <button type="button" class="btn btn-primary btn-small" on:click=use_preview>
+                                {move || text().import_use}
+                                <span aria-hidden="true">"→"</span>
+                            </button>
+                        })}
+                    </div>
+                </footer>
+            </form>
+        </div>
+    }
 }
 
 #[component]

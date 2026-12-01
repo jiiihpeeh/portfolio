@@ -11,11 +11,11 @@ serves the API, pages and WASM assets; SQLite stores the content.
 | Rendering | Leptos 0.8 SSR + hydration, Trunk for the WASM bundle |
 | CMS scope | Projects **and** editorial site copy (hero, about, contact, meta) |
 | Default language | Finnish, with `Accept-Language` detection and a remembered cookie |
-| Storage | SQLite (`data/portfolio.db`), WAL mode, schema v2 |
+| Storage | Local SQLite (`data/portfolio.db`) or Turso/libSQL; idempotent schema upgrades |
 | Auth | Argon2id password, hashed session tokens, httpOnly cookie (7 days) |
-| Project sources | GitHub and GitLab, both first-class with CMS editing and filters |
+| Project sources | GitHub and GitLab, both first-class with CMS editing, filters and repo metadata import |
 | Identity | Handle only (`jiiihpeeh`), GitHub + GitLab links — no invented personal facts |
-| Deployment | One Axum binary + `frontend/dist`, Dockerfile included |
+| Deployment | One Axum binary + `frontend/dist`, local DB or Turso, Dockerfile included |
 
 ## Architecture
 
@@ -23,7 +23,7 @@ serves the API, pages and WASM assets; SQLite stores the content.
 HTTP request
   ├── /api/*   → Axum JSON API ───────────────┐
   ├── /        → SSR home page + bootstrap    │
-  ├── /admin   → SSR CMS/login + bootstrap    ├──▶ SQLite (WAL)
+  ├── /admin   → SSR CMS/login + bootstrap    ├──▶ SQLite (local) / Turso (libSQL)
   └── assets   → dist: WASM, CSS, fonts, img  │
                                              ─┘
                        │ HTML
@@ -35,7 +35,7 @@ HTTP request
 - The server embeds a `Bootstrap` JSON payload (page, language, site copy, projects,
   admin session) in the document. Hydration reads the same payload, so markup matches.
 - No client router: `/` and `/admin` are real SSR routes; links between them navigate.
-- Public content is loaded directly from SQLite during SSR, not through the public API.
+- Public content is loaded directly from SQLite/Turso during SSR, not through the public API.
 - Admin mutations go through the authenticated JSON API; the public pages re-render from
   SQLite on the next request with `Cache-Control: no-cache`.
 
@@ -49,9 +49,11 @@ sort order.
 localized role, headline, intro, about, availability, now, contact, meta title and
 description.
 
-SQLite tables: `projects`, `site`, `users`, `sessions`. Seed content lives in
-`shared/src/seed.rs` and is inserted only when the database is empty. v1 databases are
-migrated by adding the `source` column; missing `gitlab_url` deserialises to a default.
+Tables: `projects`, `site`, `users`, `sessions` in local SQLite or Turso/libSQL. Seed
+content lives in `shared/src/seed.rs` and is inserted only when the database is empty.
+v1 databases are migrated by adding the `source` column; missing `gitlab_url`
+deserialises to a default. One short-lived libSQL connection is opened per operation so
+remote streams cannot go stale.
 
 ## Public site
 
@@ -68,6 +70,7 @@ migrated by adding the `source` column; missing `gitlab_url` deserialises to a d
 
 - `/admin` login with username + password
 - Projects tab: create, edit, delete, publish/unpublish, feature, reorder, source field
+- Repo import: GitHub/GitLab metadata into an unpublished, reviewable draft
 - Site copy tab: edit every localized editorial field
 - Account tab: change password (invalidates all sessions)
 - Bilingual admin UI
@@ -91,6 +94,7 @@ DELETE /api/admin/projects/{id}
 PUT    /api/admin/order
 GET    /api/admin/site
 PUT    /api/admin/site
+POST   /api/admin/repo-preview
 ```
 
 ## Localization
@@ -107,13 +111,18 @@ PUT    /api/admin/site
 - 256-bit session tokens stored SHA-256 hashed; 7-day expiry
 - httpOnly, SameSite=Strict cookies; `Secure` via `COOKIE_SECURE=1`
 - Same-origin JSON API, no CORS, CSP and standard hardening headers
+- Repo importer restricted to fixed GitHub/GitLab hosts; provider tokens stay server-side
+- Turso auth token comes from env; remote libSQL transport advisories are documented in
+  `AUDIT.md`
 - Login failure delay; single-editor model by design
 - CMS text rendered as text; bootstrap JSON escapes script-terminating sequences
 
 ## Verification
 
-- `cargo test --workspace` — seeding, CRUD, reorder, auth, sessions, language detection,
-  SSR meta, bootstrap escaping
+- `cargo test --workspace` — seeding, CRUD, reorder, auth, sessions, repo path
+  sanitisation, v1 migration, language detection, SSR meta, bootstrap escaping
+- Local libSQL plus a Turso-compatible remote endpoint: migrations, seed, login,
+  sessions, writes, transaction and idle reconnect
 - `trunk build --release` and a production Axum run
 - Headless Chrome: hydration, FI→EN persistence, GitLab filter, mobile menu, admin
   login, project create/delete, site copy tab, no console errors
